@@ -39,7 +39,11 @@ class Settings:
     default_mode: str = field(default_factory=lambda: os.environ.get("DOCLING_DEFAULT_MODE", "auto"))
     # 300 DPI: Indic vowel marks (matras, kombu) blur at 200 and OCR accuracy drops.
     ocr_dpi: int = field(default_factory=lambda: _int("DOCLING_OCR_DPI", 300))
-    lang_sample_dpi: int = field(default_factory=lambda: _int("DOCLING_LANG_SAMPLE_DPI", 120))
+    # 200 DPI: Tesseract OSD is unreliable below ~200 and fell back to "Latin".
+    lang_sample_dpi: int = field(default_factory=lambda: _int("DOCLING_LANG_SAMPLE_DPI", 200))
+    # Script used to OCR the language sample when OSD gives no trustworthy vote
+    # (common on handwritten / old deeds). Regional default: Tamil.
+    fallback_language: str = field(default_factory=lambda: os.environ.get("DOCLING_FALLBACK_LANGUAGE", "ta"))
 
     # VLM lane (Claude vision) — used for handwriting and as the escalation
     # target when local OCR confidence is low. Disabled unless an Anthropic
