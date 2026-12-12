@@ -175,6 +175,14 @@ async def submit_job(
     return {"job_id": job_id, "status": "queued", "queue_depth": job_queue.queue_depth()}
 
 
+@router.delete("/jobs/{job_id}")
+def cancel_job(job_id: str, authorization: str | None = Header(default=None)) -> dict:
+    _auth(authorization)
+    if job_queue.get(job_id) is None:
+        raise HTTPException(status_code=404, detail="Job not found or expired")
+    return {"job_id": job_id, "cancelled": job_queue.cancel(job_id)}
+
+
 @router.get("/jobs/{job_id}")
 def get_job(job_id: str, authorization: str | None = Header(default=None)) -> dict:
     _auth(authorization)

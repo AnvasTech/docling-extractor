@@ -49,6 +49,24 @@ def submit(data: bytes, filename: str | None, engine: str) -> str:
     return job_id
 
 
+def cancel(job_id: str) -> bool:
+    """Cancel a job. Queued → never runs. Processing → its result is discarded
+    when the current extraction finishes (a running thread can't be killed
+    safely). Returns False for an unknown or already-finished job."""
+    rec = _jobs.get(job_id)
+    if rec is None or rec["status"] in ("done", "error", "cancelled"):
+        return False
+    if rec["status"] == "queued":
+        rec["status"] = "cancelled"
+        rec.pop("data", None)
+        rec["finished_at"] = time.time()
+        rec["event"].set()
+        return True
+    rec["cancel_requested"] = True
+    rec["status"] = "cancelled"
+    return True
+
+
 def get(job_id: str) -> dict | None:
     rec = _jobs.get(job_id)
     if rec is None:
@@ -73,7 +91,7 @@ async def _worker() -> None:
     while True:
         job_id = await _queue.get()
         rec = _jobs.get(job_id)
-        if rec is None:
+        if rec is None or rec["status"] == "cancelled":
             _queue.task_done()
             continue
         rec["status"] = "processing"
@@ -85,7 +103,8 @@ async def _worker() -> None:
                 rec["planned_engine"] = planned
                 rec["image_based"] = image_based
                 rec["doc_class"] = doc_class
-                rec["status"] = "extracting"
+                if not rec.get("cancel_requested"):
+                    rec["status"] = "extracting"
 
             def _do() -> object:
                 with materialize(data) as path:
@@ -97,8 +116,12 @@ async def _worker() -> None:
                         on_plan=_on_plan,
                     )
 
-            rec["result"] = await loop.run_in_executor(None, _do)
-            rec["status"] = "done" if rec["result"].ok else "error"
+            result = await loop.run_in_executor(None, _do)
+            if rec.get("cancel_requested"):
+                rec["status"] = "cancelled"  # cancelled mid-run: discard
+            else:
+                rec["result"] = result
+                rec["status"] = "done" if result.ok else "error"
         except Exception:  # noqa: BLE001
             import traceback
 
@@ -106,7 +129,8 @@ async def _worker() -> None:
                 f"[job] FAILED {rec.get('filename')}: {traceback.format_exc()}",
                 flush=True,
             )
-            rec["status"] = "error"
+            if not rec.get("cancel_requested"):
+                rec["status"] = "error"
         finally:
             rec["finished_at"] = time.time()
             rec.pop("data", None)
